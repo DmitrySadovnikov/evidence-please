@@ -1,0 +1,317 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// --- Configuration Layer ---
+
+model WorkflowTemplate {
+  id           String   @id @default(cuid())
+  name         String
+  jurisdiction String
+  description  String
+  version      Int      @default(1)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  requirements WorkflowRequirement[]
+  cases        Case[]
+
+  @@map("workflow_templates")
+}
+
+model WorkflowRequirement {
+  id                 String   @id @default(cuid())
+  templateId         String   @map("template_id")
+  category           String
+  label              String
+  required           Boolean  @default(true)
+  evidenceTypes      String[] @map("evidence_types")
+  claimType          String?  @map("claim_type")
+  dateCoverageMonths Int?     @map("date_coverage_months")
+  rules              Json?
+  sortOrder          Int      @default(0) @map("sort_order")
+
+  template WorkflowTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  findings Finding[]
+
+  @@map("workflow_requirements")
+}
+
+// --- Case Layer ---
+
+enum CaseStatus {
+  draft
+  analyzing
+  reviewed
+  closed
+}
+
+model Case {
+  id                String     @id @default(cuid())
+  templateId        String     @map("template_id")
+  applicantName     String     @map("applicant_name")
+  applicantDob      DateTime?  @map("applicant_dob")
+  applicantEmail    String?    @map("applicant_email")
+  applicantPhone    String?    @map("applicant_phone")
+  status            CaseStatus @default(draft)
+  completenessScore Float?     @map("completeness_score")
+  flagCount         Int        @default(0) @map("flag_count")
+  officerNotes      String?    @map("officer_notes")
+  disposition       String?
+  createdAt         DateTime   @default(now()) @map("created_at")
+  updatedAt         DateTime   @updatedAt @map("updated_at")
+
+  template     WorkflowTemplate  @relation(fields: [templateId], references: [id])
+  claims       ApplicantClaim[]
+  documents    Document[]
+  entities     Entity[]
+  findings     Finding[]
+  followUps    FollowUpRequest[]
+  auditEvents  AuditEvent[]
+  analysisRuns AnalysisRun[]
+
+  @@map("cases")
+}
+
+enum ClaimType {
+  identity
+  address_history
+  employment_history
+  education
+  income
+  residence_duration
+  language_proficiency
+  other
+}
+
+model ApplicantClaim {
+  id          String    @id @default(cuid())
+  caseId      String    @map("case_id")
+  claimType   ClaimType @map("claim_type")
+  description String
+  value       Json?
+  dateFrom    DateTime? @map("date_from")
+  dateTo      DateTime? @map("date_to")
+
+  case Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@map("applicant_claims")
+}
+
+enum DocType {
+  passport
+  licence
+  payslip
+  lease
+  utility_bill
+  employment_letter
+  education_cert
+  resume
+  bank_statement
+  skills_assessment
+  language_test
+  police_clearance
+  health_insurance
+  tax_return
+  other
+}
+
+enum DocumentStatus {
+  uploaded
+  processing
+  extracted
+  failed
+}
+
+model Document {
+  id                       String         @id @default(cuid())
+  caseId                   String         @map("case_id")
+  filename                 String
+  mimeType                 String         @map("mime_type")
+  filePath                 String         @map("file_path")
+  fileSize                 Int            @map("file_size")
+  pageCount                Int?           @map("page_count")
+  docType                  DocType?       @map("doc_type")
+  classificationConfidence Float?         @map("classification_confidence")
+  status                   DocumentStatus @default(uploaded)
+  uploadedAt               DateTime       @default(now()) @map("uploaded_at")
+
+  case           Case            @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  pages          DocumentPage[]
+  extractedFacts ExtractedFact[]
+
+  @@map("documents")
+}
+
+model DocumentPage {
+  id         String  @id @default(cuid())
+  documentId String  @map("document_id")
+  pageNumber Int     @map("page_number")
+  imagePath  String  @map("image_path")
+  rawText    String? @map("raw_text")
+  width      Int?
+  height     Int?
+
+  document       Document        @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  extractedFacts ExtractedFact[]
+
+  @@map("document_pages")
+}
+
+// --- Analysis Layer ---
+
+enum EntityType {
+  person
+  address
+  employer
+  education
+  income
+  document_meta
+}
+
+model ExtractedFact {
+  id                      String     @id @default(cuid())
+  documentId              String     @map("document_id")
+  pageId                  String?    @map("page_id")
+  entityType              EntityType @map("entity_type")
+  fieldName               String     @map("field_name")
+  fieldValue              String     @map("field_value")
+  dateFrom                DateTime?  @map("date_from")
+  dateTo                  DateTime?  @map("date_to")
+  confidence              Float
+  rawSourceText           String?    @map("raw_source_text")
+  gemmaModel              String?    @map("gemma_model")
+  extractionPromptVersion String?    @map("extraction_prompt_version")
+
+  document Document      @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  page     DocumentPage? @relation(fields: [pageId], references: [id])
+
+  @@map("extracted_facts")
+}
+
+model Entity {
+  id             String     @id @default(cuid())
+  caseId         String     @map("case_id")
+  entityType     EntityType @map("entity_type")
+  canonicalValue String     @map("canonical_value")
+  variants       String[]
+  firstSeenDocId String?    @map("first_seen_doc_id")
+  lastSeenDocId  String?    @map("last_seen_doc_id")
+  dateFrom       DateTime?  @map("date_from")
+  dateTo         DateTime?  @map("date_to")
+
+  case Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@map("entities")
+}
+
+enum FindingSeverity {
+  critical
+  warning
+  info
+}
+
+enum FindingType {
+  contradiction
+  gap
+  unsupported
+  missing
+  ambiguous
+}
+
+enum FindingStatus {
+  open
+  reviewed
+  dismissed
+}
+
+model Finding {
+  id             String          @id @default(cuid())
+  caseId         String          @map("case_id")
+  severity       FindingSeverity
+  findingType    FindingType     @map("finding_type")
+  title          String
+  description    String
+  reasoning      String
+  requirementId  String?         @map("requirement_id")
+  sourceFacts    String[]        @map("source_facts")
+  confidence     Float
+  status         FindingStatus   @default(open)
+  officerComment String?         @map("officer_comment")
+
+  case        Case                 @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  requirement WorkflowRequirement? @relation(fields: [requirementId], references: [id])
+  followUps   FollowUpRequest[]
+
+  @@map("findings")
+}
+
+enum FollowUpPriority {
+  high
+  medium
+  low
+}
+
+enum FollowUpStatus {
+  pending
+  resolved
+}
+
+model FollowUpRequest {
+  id                String           @id @default(cuid())
+  caseId            String           @map("case_id")
+  findingId         String?          @map("finding_id")
+  requestType       String           @map("request_type")
+  description       String
+  suggestedDocTypes String[]         @map("suggested_doc_types")
+  priority          FollowUpPriority @default(medium)
+  status            FollowUpStatus   @default(pending)
+
+  case    Case     @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  finding Finding? @relation(fields: [findingId], references: [id])
+
+  @@map("follow_up_requests")
+}
+
+// --- Audit Layer ---
+
+model AuditEvent {
+  id        String   @id @default(cuid())
+  caseId    String?  @map("case_id")
+  eventType String   @map("event_type")
+  details   Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  case Case? @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@map("audit_events")
+}
+
+enum AnalysisStatus {
+  queued
+  running
+  completed
+  failed
+}
+
+model AnalysisRun {
+  id                 String         @id @default(cuid())
+  caseId             String         @map("case_id")
+  status             AnalysisStatus @default(queued)
+  gemmaModel         String?        @map("gemma_model")
+  totalTokens        Int?           @map("total_tokens")
+  documentsProcessed Int?           @map("documents_processed")
+  findingsGenerated  Int?           @map("findings_generated")
+  startedAt          DateTime?      @map("started_at")
+  completedAt        DateTime?      @map("completed_at")
+  error              String?
+
+  case Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@map("analysis_runs")
+}

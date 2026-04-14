@@ -2,6 +2,8 @@
 
 **Visa Evidence Consistency Review — powered by Gemma 4**
 
+[![Watch the video](https://github.com/user-attachments/assets/26232969-9573-43ce-b142-5f88307ae4bd)](https://youtu.be/OqTP5agZW5I)
+
 Evidence, Please is an AI-assisted document review system for visa and immigration
 cases. It ingests the pile of documents an applicant submits (passports, payslips,
 employment letters, degree certificates, bank statements, utility bills, etc.),
